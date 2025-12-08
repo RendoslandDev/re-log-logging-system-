@@ -1,0 +1,2505 @@
+For accurate mapping, the website should publish/upload source maps to your logging server (via /api/sourcemaps/upload) or make source maps publicly reachable (and set sourceMappingURL in minified files).
+
+If source maps are private, uploading is recommended.
+
+
+
+# Complete Log System - All Files
+
+## 1. package.json
+```json
+{
+  "name": "log-system-api",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Advanced log management system with AI diagnostics",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "test": "jest --coverage",
+    "test:watch": "jest --watch"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "helmet": "^7.1.0",
+    "pg": "^8.11.3",
+    "dotenv": "^16.3.1",
+    "node-cron": "^3.0.3",
+    "swagger-jsdoc": "^6.2.8",
+    "swagger-ui-express": "^5.0.0",
+    "joi": "^17.11.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2",
+    "jest": "^29.7.0",
+    "supertest": "^6.3.3"
+  }
+}
+```
+
+---
+
+## 2. .env (Environment Variables)
+```env
+# Server Configuration
+PORT=3000
+NODE_ENV=development
+
+# Database Configuration
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=log_system
+DB_USER=postgres
+DB_PASSWORD=your_password_here
+
+# Application Settings
+LOG_RETENTION_DAYS=30
+MAX_LOGS_PER_REQUEST=1000
+
+# API Keys (if using external services)
+ANTHROPIC_API_KEY=your_anthropic_key_here
+```
+
+---
+
+## 3. config/db.js (Database Connection)
+```javascript
+import pg from 'pg';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const { Pool } = pg;
+
+const pool = new Pool({
+  host: process.env.DB_HOST || 'localhost',
+  port: process.env.DB_PORT || 5432,
+  database: process.env.DB_NAME || 'log_system',
+  user: process.env.DB_USER || 'postgres',
+  password: process.env.DB_PASSWORD,
+  max: 20, // Maximum number of connections in pool
+  idleTimeoutMillis: 30000, // Close idle clients after 30 seconds
+  connectionTimeoutMillis: 2000, // Return error after 2 seconds if connection not established
+});
+
+// Test connection on startup
+pool.on('connect', () => {
+  console.log('✅ Database connected successfully');
+});
+
+pool.on('error', (err) => {
+  console.error('❌ Unexpected database error:', err);
+  process.exit(-1);
+});
+
+export default pool;
+```
+
+**Explanation:**
+- Creates a connection pool to PostgreSQL database
+- Pool manages multiple connections efficiently (reuses connections instead of creating new ones)
+- Environment variables make it easy to change database credentials
+- Event listeners log connection status and errors
+- `max: 20` means up to 20 simultaneous database connections
+
+---
+
+## 4. database/schema.sql (Database Schema)
+```sql
+-- Create logs table
+CREATE TABLE IF NOT EXISTS logs (
+  id SERIAL PRIMARY KEY,
+  timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  level VARCHAR(20) NOT NULL CHECK (level IN ('info', 'warn', 'error', 'debug')),
+  message TEXT NOT NULL,
+  source VARCHAR(255),
+  user_id VARCHAR(100),
+  metadata JSONB,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Create indexes for faster queries
+CREATE INDEX idx_logs_timestamp ON logs(timestamp DESC);
+CREATE INDEX idx_logs_level ON logs(level);
+CREATE INDEX idx_logs_source ON logs(source);
+CREATE INDEX idx_logs_user_id ON logs(user_id);
+CREATE INDEX idx_logs_metadata ON logs USING GIN (metadata);
+
+-- Create admin_users table
+CREATE TABLE IF NOT EXISTS admin_users (
+  id SERIAL PRIMARY KEY,
+  username VARCHAR(100) UNIQUE NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  email VARCHAR(255) UNIQUE NOT NULL,
+  role VARCHAR(50) DEFAULT 'viewer',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  last_login TIMESTAMP
+);
+
+-- Create audit_log table
+CREATE TABLE IF NOT EXISTS audit_log (
+  id SERIAL PRIMARY KEY,
+  admin_user_id INTEGER REFERENCES admin_users(id),
+  action VARCHAR(100) NOT NULL,
+  target_table VARCHAR(100),
+  target_id INTEGER,
+  changes JSONB,
+  timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Function to auto-update updated_at
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = CURRENT_TIMESTAMP;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Trigger to auto-update updated_at
+CREATE TRIGGER update_logs_updated_at
+BEFORE UPDATE ON logs
+FOR EACH ROW
+EXECUTE FUNCTION update_updated_at_column();
+```
+
+**Explanation:**
+- **logs table**: Stores all log entries with timestamp, severity level, message, etc.
+- **JSONB metadata**: Flexible field for storing additional data as JSON
+- **Indexes**: Speed up queries by timestamp, level, source, etc.
+- **admin_users**: Stores admin credentials (passwords should be hashed)
+- **audit_log**: Tracks all admin actions for security/compliance
+- **Trigger**: Automatically updates `updated_at` field when a log is modified
+
+---
+
+## 5. routes/logRoutes.js
+```javascript
+import express from 'express';
+import {
+  createLog,
+  getLogs,
+  getLogById,
+  updateLog,
+  deleteLog,
+  getLogStats
+} from '../controllers/logController.js';
+
+const router = express.Router();
+
+/**
+ * @swagger
+ * /api/logs:
+ *   post:
+ *     summary: Create a new log entry
+ *     tags: [Logs]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - level
+ *               - message
+ *             properties:
+ *               level:
+ *                 type: string
+ *                 enum: [info, warn, error, debug]
+ *               message:
+ *                 type: string
+ *               source:
+ *                 type: string
+ *               user_id:
+ *                 type: string
+ *               metadata:
+ *                 type: object
+ *     responses:
+ *       201:
+ *         description: Log created successfully
+ */
+router.post('/', createLog);
+
+/**
+ * @swagger
+ * /api/logs:
+ *   get:
+ *     summary: Get all logs with filtering
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: query
+ *         name: level
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: source
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: start_date
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *       - in: query
+ *         name: end_date
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           default: 100
+ *       - in: query
+ *         name: offset
+ *         schema:
+ *           type: integer
+ *           default: 0
+ *     responses:
+ *       200:
+ *         description: List of logs
+ */
+router.get('/', getLogs);
+
+/**
+ * @swagger
+ * /api/logs/stats:
+ *   get:
+ *     summary: Get log statistics
+ *     tags: [Logs]
+ *     responses:
+ *       200:
+ *         description: Log statistics
+ */
+router.get('/stats', getLogStats);
+
+/**
+ * @swagger
+ * /api/logs/{id}:
+ *   get:
+ *     summary: Get a specific log by ID
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Log details
+ *       404:
+ *         description: Log not found
+ */
+router.get('/:id', getLogById);
+
+/**
+ * @swagger
+ * /api/logs/{id}:
+ *   put:
+ *     summary: Update a log entry
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *     responses:
+ *       200:
+ *         description: Log updated successfully
+ */
+router.put('/:id', updateLog);
+
+/**
+ * @swagger
+ * /api/logs/{id}:
+ *   delete:
+ *     summary: Delete a log entry
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Log deleted successfully
+ */
+router.delete('/:id', deleteLog);
+
+export default router;
+```
+
+**Explanation:**
+- Defines all routes for log operations (CRUD - Create, Read, Update, Delete)
+- Swagger comments generate API documentation automatically
+- Each route delegates to a controller function
+- Query parameters enable filtering (by level, source, date range, pagination)
+
+---
+
+## 6. controllers/logController.js
+```javascript
+import pool from '../config/db.js';
+import Joi from 'joi';
+
+// Validation schema
+const logSchema = Joi.object({
+  level: Joi.string().valid('info', 'warn', 'error', 'debug').required(),
+  message: Joi.string().min(1).max(5000).required(),
+  source: Joi.string().max(255).optional(),
+  user_id: Joi.string().max(100).optional(),
+  metadata: Joi.object().optional()
+});
+
+// CREATE - Add new log
+export const createLog = async (req, res) => {
+  try {
+    // Validate input
+    const { error, value } = logSchema.validate(req.body);
+    if (error) {
+      return res.status(400).json({ error: error.details[0].message });
+    }
+
+    const { level, message, source, user_id, metadata } = value;
+
+    const query = `
+      INSERT INTO logs (level, message, source, user_id, metadata)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING *
+    `;
+
+    const result = await pool.query(query, [
+      level,
+      message,
+      source || null,
+      user_id || null,
+      metadata ? JSON.stringify(metadata) : null
+    ]);
+
+    res.status(201).json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error creating log:', err);
+    res.status(500).json({ error: 'Failed to create log' });
+  }
+};
+
+// READ - Get all logs with filtering
+export const getLogs = async (req, res) => {
+  try {
+    const {
+      level,
+      source,
+      user_id,
+      start_date,
+      end_date,
+      limit = 100,
+      offset = 0,
+      search
+    } = req.query;
+
+    let query = 'SELECT * FROM logs WHERE 1=1';
+    const params = [];
+    let paramCount = 1;
+
+    // Build dynamic WHERE clause
+    if (level) {
+      query += ` AND level = $${paramCount}`;
+      params.push(level);
+      paramCount++;
+    }
+
+    if (source) {
+      query += ` AND source = $${paramCount}`;
+      params.push(source);
+      paramCount++;
+    }
+
+    if (user_id) {
+      query += ` AND user_id = $${paramCount}`;
+      params.push(user_id);
+      paramCount++;
+    }
+
+    if (start_date) {
+      query += ` AND timestamp >= $${paramCount}`;
+      params.push(start_date);
+      paramCount++;
+    }
+
+    if (end_date) {
+      query += ` AND timestamp <= $${paramCount}`;
+      params.push(end_date);
+      paramCount++;
+    }
+
+    if (search) {
+      query += ` AND message ILIKE $${paramCount}`;
+      params.push(`%${search}%`);
+      paramCount++;
+    }
+
+    // Add ordering and pagination
+    query += ` ORDER BY timestamp DESC LIMIT $${paramCount} OFFSET $${paramCount + 1}`;
+    params.push(parseInt(limit), parseInt(offset));
+
+    const result = await pool.query(query, params);
+
+    // Get total count for pagination
+    const countQuery = 'SELECT COUNT(*) FROM logs WHERE 1=1' + 
+      query.substring(query.indexOf('WHERE') + 5, query.indexOf('ORDER BY'));
+    const countResult = await pool.query(countQuery, params.slice(0, -2));
+
+    res.json({
+      success: true,
+      data: result.rows,
+      pagination: {
+        total: parseInt(countResult.rows[0].count),
+        limit: parseInt(limit),
+        offset: parseInt(offset)
+      }
+    });
+  } catch (err) {
+    console.error('Error fetching logs:', err);
+    res.status(500).json({ error: 'Failed to fetch logs' });
+  }
+};
+
+// READ - Get single log by ID
+export const getLogById = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const query = 'SELECT * FROM logs WHERE id = $1';
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Log not found' });
+    }
+
+    res.json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error fetching log:', err);
+    res.status(500).json({ error: 'Failed to fetch log' });
+  }
+};
+
+// UPDATE - Modify existing log
+export const updateLog = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { level, message, source, user_id, metadata } = req.body;
+
+    // Build dynamic UPDATE query
+    const updates = [];
+    const params = [];
+    let paramCount = 1;
+
+    if (level) {
+      updates.push(`level = $${paramCount}`);
+      params.push(level);
+      paramCount++;
+    }
+
+    if (message) {
+      updates.push(`message = $${paramCount}`);
+      params.push(message);
+      paramCount++;
+    }
+
+    if (source !== undefined) {
+      updates.push(`source = $${paramCount}`);
+      params.push(source);
+      paramCount++;
+    }
+
+    if (user_id !== undefined) {
+      updates.push(`user_id = $${paramCount}`);
+      params.push(user_id);
+      paramCount++;
+    }
+
+    if (metadata !== undefined) {
+      updates.push(`metadata = $${paramCount}`);
+      params.push(JSON.stringify(metadata));
+      paramCount++;
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'No fields to update' });
+    }
+
+    const query = `
+      UPDATE logs
+      SET ${updates.join(', ')}
+      WHERE id = $${paramCount}
+      RETURNING *
+    `;
+    params.push(id);
+
+    const result = await pool.query(query, params);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Log not found' });
+    }
+
+    res.json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error updating log:', err);
+    res.status(500).json({ error: 'Failed to update log' });
+  }
+};
+
+// DELETE - Remove log
+export const deleteLog = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const query = 'DELETE FROM logs WHERE id = $1 RETURNING *';
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Log not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Log deleted successfully',
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error deleting log:', err);
+    res.status(500).json({ error: 'Failed to delete log' });
+  }
+};
+
+// GET STATISTICS
+export const getLogStats = async (req, res) => {
+  try {
+    const statsQuery = `
+      SELECT
+        COUNT(*) as total_logs,
+        COUNT(*) FILTER (WHERE level = 'error') as error_count,
+        COUNT(*) FILTER (WHERE level = 'warn') as warn_count,
+        COUNT(*) FILTER (WHERE level = 'info') as info_count,
+        COUNT(*) FILTER (WHERE level = 'debug') as debug_count,
+        COUNT(DISTINCT source) as unique_sources,
+        COUNT(DISTINCT user_id) as unique_users,
+        MIN(timestamp) as oldest_log,
+        MAX(timestamp) as newest_log
+      FROM logs
+    `;
+
+    const result = await pool.query(statsQuery);
+
+    res.json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error fetching stats:', err);
+    res.status(500).json({ error: 'Failed to fetch statistics' });
+  }
+};
+```
+
+**Explanation:**
+- **Joi validation**: Ensures incoming data is valid before database insertion
+- **Parameterized queries**: Prevents SQL injection (`$1`, `$2` placeholders)
+- **Dynamic query building**: Builds WHERE clause based on provided filters
+- **Pagination**: Uses LIMIT/OFFSET for handling large result sets
+- **Error handling**: Try-catch blocks catch and log errors
+- **Statistics endpoint**: Aggregates data for dashboard displays
+
+---
+
+## 7. routes/diagnose.js
+```javascript
+import express from 'express';
+import { diagnoseLogs, analyzePattern } from '../controllers/diagnoseController.js';
+
+const router = express.Router();
+
+/**
+ * @swagger
+ * /api/diagnose:
+ *   post:
+ *     summary: Diagnose logs using AI
+ *     tags: [Diagnostics]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               log_ids:
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *               filters:
+ *                 type: object
+ *     responses:
+ *       200:
+ *         description: Diagnostic results
+ */
+router.post('/', diagnoseLogs);
+
+/**
+ * @swagger
+ * /api/diagnose/pattern:
+ *   post:
+ *     summary: Analyze error patterns
+ *     tags: [Diagnostics]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               time_range:
+ *                 type: string
+ *               level:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Pattern analysis results
+ */
+router.post('/pattern', analyzePattern);
+
+export default router;
+```
+
+---
+
+## 8. controllers/diagnoseController.js
+```javascript
+import pool from '../config/db.js';
+
+export const diagnoseLogs = async (req, res) => {
+  try {
+    const { log_ids, filters } = req.body;
+
+    let query = 'SELECT * FROM logs WHERE ';
+    const params = [];
+
+    if (log_ids && log_ids.length > 0) {
+      query += 'id = ANY($1)';
+      params.push(log_ids);
+    } else if (filters) {
+      // Build filter query
+      const conditions = [];
+      let paramCount = 1;
+
+      if (filters.level) {
+        conditions.push(`level = $${paramCount}`);
+        params.push(filters.level);
+        paramCount++;
+      }
+
+      if (filters.start_date) {
+        conditions.push(`timestamp >= $${paramCount}`);
+        params.push(filters.start_date);
+        paramCount++;
+      }
+
+      if (filters.end_date) {
+        conditions.push(`timestamp <= $${paramCount}`);
+        params.push(filters.end_date);
+        paramCount++;
+      }
+
+      query += conditions.join(' AND ');
+    } else {
+      return res.status(400).json({ error: 'Either log_ids or filters required' });
+    }
+
+    query += ' ORDER BY timestamp DESC LIMIT 100';
+
+    const result = await pool.query(query, params);
+
+    // Simple pattern analysis
+    const logs = result.rows;
+    const analysis = {
+      total_logs: logs.length,
+      severity_distribution: {},
+      common_sources: {},
+      time_distribution: {},
+      recommendations: []
+    };
+
+    // Analyze severity
+    logs.forEach(log => {
+      analysis.severity_distribution[log.level] = 
+        (analysis.severity_distribution[log.level] || 0) + 1;
+      
+      if (log.source) {
+        analysis.common_sources[log.source] = 
+          (analysis.common_sources[log.source] || 0) + 1;
+      }
+    });
+
+    // Generate recommendations
+    if (analysis.severity_distribution.error > 10) {
+      analysis.recommendations.push({
+        type: 'critical',
+        message: 'High error rate detected. Immediate investigation recommended.'
+      });
+    }
+
+    if (analysis.severity_distribution.warn > 50) {
+      analysis.recommendations.push({
+        type: 'warning',
+        message: 'Many warnings detected. Consider reviewing system health.'
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        logs: logs,
+        analysis: analysis
+      }
+    });
+  } catch (err) {
+    console.error('Error diagnosing logs:', err);
+    res.status(500).json({ error: 'Failed to diagnose logs' });
+  }
+};
+
+export const analyzePattern = async (req, res) => {
+  try {
+    const { time_range = '24h', level = 'error' } = req.body;
+
+    // Convert time_range to hours
+    const hours = parseInt(time_range) || 24;
+
+    const query = `
+      SELECT
+        date_trunc('hour', timestamp) as hour,
+        COUNT(*) as count,
+        array_agg(DISTINCT source) as sources
+      FROM logs
+      WHERE
+        level = $1 AND
+        timestamp >= NOW() - INTERVAL '${hours} hours'
+      GROUP BY hour
+      ORDER BY hour DESC
+    `;
+
+    const result = await pool.query(query, [level]);
+
+    // Detect spikes
+    const hourly_counts = result.rows.map(r => r.count);
+    const avg = hourly_counts.reduce((a, b) => a + b, 0) / hourly_counts.length;
+    const spikes = result.rows.filter(r => r.count > avg * 2);
+
+    res.json({
+      success: true,
+      data: {
+        time_range: `${hours}h`,
+        level: level,
+        hourly_data: result.rows,
+        average_per_hour: Math.round(avg),
+        spikes: spikes,
+        trend: hourly_counts[0] > hourly_counts[hourly_counts.length - 1] ? 'increasing' : 'decreasing'
+      }
+    });
+  } catch (err) {
+    console.error('Error analyzing pattern:', err);
+    res.status(500).json({ error: 'Failed to analyze pattern' });
+  }
+};
+```
+
+**Explanation:**
+- **diagnoseLogs**: Analyzes logs based on IDs or filters
+- Calculates severity distribution, common sources
+- Generates automated recommendations based on thresholds
+- **analyzePattern**: Groups logs by hour to detect spikes/trends
+- Uses `date_trunc` to aggregate by time periods
+- Compares current counts to average to detect anomalies
+
+---
+
+## 9. routes/admin.js
+```javascript
+import express from 'express';
+import {
+  getAllUsers,
+  createUser,
+  deleteUser,
+  getAuditLog
+} from '../controllers/adminController.js';
+
+const router = express.Router();
+
+/**
+ * @swagger
+ * /api/admin/users:
+ *   get:
+ *     summary: Get all admin users
+ *     tags: [Admin]
+ */
+router.get('/users', getAllUsers);
+
+/**
+ * @swagger
+ * /api/admin/users:
+ *   post:
+ *     summary: Create new admin user
+ *     tags: [Admin]
+ */
+router.post('/users', createUser);
+
+/**
+ * @swagger
+ * /api/admin/users/{id}:
+ *   delete:
+ *     summary: Delete admin user
+ *     tags: [Admin]
+ */
+router.delete('/users/:id', deleteUser);
+
+/**
+ * @swagger
+ * /api/admin/audit:
+ *   get:
+ *     summary: Get audit log
+ *     tags: [Admin]
+ */
+router.get('/audit', getAuditLog);
+
+export default router;
+```
+
+---
+
+## 10. controllers/adminController.js
+```javascript
+import pool from '../config/db.js';
+import crypto from 'crypto';
+
+// Simple password hashing (use bcrypt in production!)
+const hashPassword = (password) => {
+  return crypto.createHash('sha256').update(password).digest('hex');
+};
+
+export const getAllUsers = async (req, res) => {
+  try {
+    const query = 'SELECT id, username, email, role, created_at, last_login FROM admin_users';
+    const result = await pool.query(query);
+
+    res.json({
+      success: true,
+      data: result.rows
+    });
+  } catch (err) {
+    console.error('Error fetching users:', err);
+    res.status(500).json({ error: 'Failed to fetch users' });
+  }
+};
+
+export const createUser = async (req, res) => {
+  try {
+    const { username, password, email, role = 'viewer' } = req.body;
+
+    if (!username || !password || !email) {
+      return res.status(400).json({ error: 'Username, password, and email required' });
+    }
+
+    const password_hash = hashPassword(password);
+
+    const query = `
+      INSERT INTO admin_users (username, password_hash, email, role)
+      VALUES ($1, $2, $3, $4)
+      RETURNING id, username, email, role, created_at
+    `;
+
+    const result = await pool.query(query, [username, password_hash, email, role]);
+
+    res.status(201).json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    if (err.code === '23505') { // Unique violation
+      return res.status(409).json({ error: 'Username or email already exists' });
+    }
+    console.error('Error creating user:', err);
+    res.status(500).json({ error: 'Failed to create user' });
+  }
+};
+
+export const deleteUser = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const query = 'DELETE FROM admin_users WHERE id = $1 RETURNING username';
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    res.json({
+      success: true,
+      message: `User ${result.rows[0].username} deleted successfully`
+    });
+  } catch (err) {
+    console.error('Error deleting user:', err);
+    res.status(500).json({ error: 'Failed to delete user' });
+  }
+};
+
+export const getAuditLog = async (req, res) => {
+  try {
+    const { limit = 100, offset = 0 } = req.query;
+
+    const query = `
+      SELECT
+        al.*,
+        au.username
+      FROM audit_log al
+      LEFT JOIN admin_users au ON al.admin_user_id = au.id
+      ORDER BY timestamp DESC
+      LIMIT $1 OFFSET $2
+    `;
+
+    const result = await pool.query(query, [limit, offset]);
+
+    res.json({
+      success: true,
+      data: result.rows
+    });
+  } catch (err) {
+    console.error('Error fetching audit log:', err);
+    res.status(500).json({ error: 'Failed to fetch audit log' });
+  }
+};
+```
+
+**Explanation:**
+- **getAllUsers**: Returns list of admin users (excludes password hashes)
+- **createUser**: Creates new admin with hashed password
+- **deleteUser**: Removes admin user by ID
+- **getAuditLog**: Retrieves audit trail with JOIN to get usernames
+- Note: Uses simple SHA-256 hashing (use bcrypt in production!)
+
+---
+
+## 11. tests/log.test.js (Testing Examples)
+```javascript
+import request from 'supertest';
+import app from '../server.js';
+
+describe('Log API Tests', () => {
+  let createdLogId;
+
+  test('POST /api/logs - Create log', async () => {
+    const response = await request(app)
+      .post('/api/logs')
+      .send({
+        level: 'error',
+        message: 'Test error message',
+        source: 'test-suite',
+        user_id: 'test-user-123',
+        metadata: { test: true }
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body.success).toBe(true);
+    expect(response.body.data).toHaveProperty('id');
+    
+    createdLogId = response.body.data.id;
+  });
+
+  test('GET /api/logs - Get all logs', async () => {
+    const response = await request(app).get('/api/logs');
+
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(Array.isArray(response.body.data)).toBe(true);
+  });
+
+  test('GET /api/logs/:id - Get specific log', async () => {
+    const response = await request(app).get(`/api/logs/${createdLogId}`);
+
+
+
+
+    ---------------------------------------------------------------------------
+    # Complete Log System - All Files
+
+## 1. package.json
+```json
+{
+  "name": "log-system-api",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Advanced log management system with AI diagnostics",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "test": "jest --coverage",
+    "test:watch": "jest --watch"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "helmet": "^7.1.0",
+    "pg": "^8.11.3",
+    "dotenv": "^16.3.1",
+    "node-cron": "^3.0.3",
+    "swagger-jsdoc": "^6.2.8",
+    "swagger-ui-express": "^5.0.0",
+    "joi": "^17.11.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2",
+    "jest": "^29.7.0",
+    "supertest": "^6.3.3"
+  }
+}
+```
+
+---
+
+## 2. .env (Environment Variables)
+```env
+# Server Configuration
+PORT=3000
+NODE_ENV=development
+
+# Database Configuration
+DB_HOST=localhost
+DB_PORT=5432
+DB_NAME=log_system
+DB_USER=postgres
+DB_PASSWORD=your_password_here
+
+# Application Settings
+LOG_RETENTION_DAYS=30
+MAX_LOGS_PER_REQUEST=1000
+
+# API Keys (if using external services)
+ANTHROPIC_API_KEY=your_anthropic_key_here
+```
+
+---
+
+## 3. config/db.js (Database Connection)
+```javascript
+import pg from 'pg';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const { Pool } = pg;
+
+const pool = new Pool({
+  host: process.env.DB_HOST || 'localhost',
+  port: process.env.DB_PORT || 5432,
+  database: process.env.DB_NAME || 'log_system',
+  user: process.env.DB_USER || 'postgres',
+  password: process.env.DB_PASSWORD,
+  max: 20, // Maximum number of connections in pool
+  idleTimeoutMillis: 30000, // Close idle clients after 30 seconds
+  connectionTimeoutMillis: 2000, // Return error after 2 seconds if connection not established
+});
+
+// Test connection on startup
+pool.on('connect', () => {
+  console.log('✅ Database connected successfully');
+});
+
+pool.on('error', (err) => {
+  console.error('❌ Unexpected database error:', err);
+  process.exit(-1);
+});
+
+export default pool;
+```
+
+**Explanation:**
+- Creates a connection pool to PostgreSQL database
+- Pool manages multiple connections efficiently (reuses connections instead of creating new ones)
+- Environment variables make it easy to change database credentials
+- Event listeners log connection status and errors
+- `max: 20` means up to 20 simultaneous database connections
+
+---
+
+## 4. database/schema.sql (Database Schema)
+```sql
+-- Create logs table
+CREATE TABLE IF NOT EXISTS logs (
+  id SERIAL PRIMARY KEY,
+  timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  level VARCHAR(20) NOT NULL CHECK (level IN ('info', 'warn', 'error', 'debug')),
+  message TEXT NOT NULL,
+  source VARCHAR(255),
+  user_id VARCHAR(100),
+  metadata JSONB,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Create indexes for faster queries
+CREATE INDEX idx_logs_timestamp ON logs(timestamp DESC);
+CREATE INDEX idx_logs_level ON logs(level);
+CREATE INDEX idx_logs_source ON logs(source);
+CREATE INDEX idx_logs_user_id ON logs(user_id);
+CREATE INDEX idx_logs_metadata ON logs USING GIN (metadata);
+
+-- Create admin_users table
+CREATE TABLE IF NOT EXISTS admin_users (
+  id SERIAL PRIMARY KEY,
+  username VARCHAR(100) UNIQUE NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  email VARCHAR(255) UNIQUE NOT NULL,
+  role VARCHAR(50) DEFAULT 'viewer',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  last_login TIMESTAMP
+);
+
+-- Create audit_log table
+CREATE TABLE IF NOT EXISTS audit_log (
+  id SERIAL PRIMARY KEY,
+  admin_user_id INTEGER REFERENCES admin_users(id),
+  action VARCHAR(100) NOT NULL,
+  target_table VARCHAR(100),
+  target_id INTEGER,
+  changes JSONB,
+  timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Function to auto-update updated_at
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = CURRENT_TIMESTAMP;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Trigger to auto-update updated_at
+CREATE TRIGGER update_logs_updated_at
+BEFORE UPDATE ON logs
+FOR EACH ROW
+EXECUTE FUNCTION update_updated_at_column();
+```
+
+**Explanation:**
+- **logs table**: Stores all log entries with timestamp, severity level, message, etc.
+- **JSONB metadata**: Flexible field for storing additional data as JSON
+- **Indexes**: Speed up queries by timestamp, level, source, etc.
+- **admin_users**: Stores admin credentials (passwords should be hashed)
+- **audit_log**: Tracks all admin actions for security/compliance
+- **Trigger**: Automatically updates `updated_at` field when a log is modified
+
+---
+
+## 5. routes/logRoutes.js
+```javascript
+import express from 'express';
+import {
+  createLog,
+  getLogs,
+  getLogById,
+  updateLog,
+  deleteLog,
+  getLogStats
+} from '../controllers/logController.js';
+
+const router = express.Router();
+
+/**
+ * @swagger
+ * /api/logs:
+ *   post:
+ *     summary: Create a new log entry
+ *     tags: [Logs]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - level
+ *               - message
+ *             properties:
+ *               level:
+ *                 type: string
+ *                 enum: [info, warn, error, debug]
+ *               message:
+ *                 type: string
+ *               source:
+ *                 type: string
+ *               user_id:
+ *                 type: string
+ *               metadata:
+ *                 type: object
+ *     responses:
+ *       201:
+ *         description: Log created successfully
+ */
+router.post('/', createLog);
+
+/**
+ * @swagger
+ * /api/logs:
+ *   get:
+ *     summary: Get all logs with filtering
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: query
+ *         name: level
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: source
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: start_date
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *       - in: query
+ *         name: end_date
+ *         schema:
+ *           type: string
+ *           format: date-time
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           default: 100
+ *       - in: query
+ *         name: offset
+ *         schema:
+ *           type: integer
+ *           default: 0
+ *     responses:
+ *       200:
+ *         description: List of logs
+ */
+router.get('/', getLogs);
+
+/**
+ * @swagger
+ * /api/logs/stats:
+ *   get:
+ *     summary: Get log statistics
+ *     tags: [Logs]
+ *     responses:
+ *       200:
+ *         description: Log statistics
+ */
+router.get('/stats', getLogStats);
+
+/**
+ * @swagger
+ * /api/logs/{id}:
+ *   get:
+ *     summary: Get a specific log by ID
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Log details
+ *       404:
+ *         description: Log not found
+ */
+router.get('/:id', getLogById);
+
+/**
+ * @swagger
+ * /api/logs/{id}:
+ *   put:
+ *     summary: Update a log entry
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *     responses:
+ *       200:
+ *         description: Log updated successfully
+ */
+router.put('/:id', updateLog);
+
+/**
+ * @swagger
+ * /api/logs/{id}:
+ *   delete:
+ *     summary: Delete a log entry
+ *     tags: [Logs]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: integer
+ *     responses:
+ *       200:
+ *         description: Log deleted successfully
+ */
+router.delete('/:id', deleteLog);
+
+export default router;
+```
+
+**Explanation:**
+- Defines all routes for log operations (CRUD - Create, Read, Update, Delete)
+- Swagger comments generate API documentation automatically
+- Each route delegates to a controller function
+- Query parameters enable filtering (by level, source, date range, pagination)
+
+---
+
+## 6. controllers/logController.js
+```javascript
+import pool from '../config/db.js';
+import Joi from 'joi';
+
+// Validation schema
+const logSchema = Joi.object({
+  level: Joi.string().valid('info', 'warn', 'error', 'debug').required(),
+  message: Joi.string().min(1).max(5000).required(),
+  source: Joi.string().max(255).optional(),
+  user_id: Joi.string().max(100).optional(),
+  metadata: Joi.object().optional()
+});
+
+// CREATE - Add new log
+export const createLog = async (req, res) => {
+  try {
+    // Validate input
+    const { error, value } = logSchema.validate(req.body);
+    if (error) {
+      return res.status(400).json({ error: error.details[0].message });
+    }
+
+    const { level, message, source, user_id, metadata } = value;
+
+    const query = `
+      INSERT INTO logs (level, message, source, user_id, metadata)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING *
+    `;
+
+    const result = await pool.query(query, [
+      level,
+      message,
+      source || null,
+      user_id || null,
+      metadata ? JSON.stringify(metadata) : null
+    ]);
+
+    res.status(201).json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error creating log:', err);
+    res.status(500).json({ error: 'Failed to create log' });
+  }
+};
+
+// READ - Get all logs with filtering
+export const getLogs = async (req, res) => {
+  try {
+    const {
+      level,
+      source,
+      user_id,
+      start_date,
+      end_date,
+      limit = 100,
+      offset = 0,
+      search
+    } = req.query;
+
+    let query = 'SELECT * FROM logs WHERE 1=1';
+    const params = [];
+    let paramCount = 1;
+
+    // Build dynamic WHERE clause
+    if (level) {
+      query += ` AND level = $${paramCount}`;
+      params.push(level);
+      paramCount++;
+    }
+
+    if (source) {
+      query += ` AND source = $${paramCount}`;
+      params.push(source);
+      paramCount++;
+    }
+
+    if (user_id) {
+      query += ` AND user_id = $${paramCount}`;
+      params.push(user_id);
+      paramCount++;
+    }
+
+    if (start_date) {
+      query += ` AND timestamp >= $${paramCount}`;
+      params.push(start_date);
+      paramCount++;
+    }
+
+    if (end_date) {
+      query += ` AND timestamp <= $${paramCount}`;
+      params.push(end_date);
+      paramCount++;
+    }
+
+    if (search) {
+      query += ` AND message ILIKE $${paramCount}`;
+      params.push(`%${search}%`);
+      paramCount++;
+    }
+
+    // Add ordering and pagination
+    query += ` ORDER BY timestamp DESC LIMIT $${paramCount} OFFSET $${paramCount + 1}`;
+    params.push(parseInt(limit), parseInt(offset));
+
+    const result = await pool.query(query, params);
+
+    // Get total count for pagination
+    const countQuery = 'SELECT COUNT(*) FROM logs WHERE 1=1' + 
+      query.substring(query.indexOf('WHERE') + 5, query.indexOf('ORDER BY'));
+    const countResult = await pool.query(countQuery, params.slice(0, -2));
+
+    res.json({
+      success: true,
+      data: result.rows,
+      pagination: {
+        total: parseInt(countResult.rows[0].count),
+        limit: parseInt(limit),
+        offset: parseInt(offset)
+      }
+    });
+  } catch (err) {
+    console.error('Error fetching logs:', err);
+    res.status(500).json({ error: 'Failed to fetch logs' });
+  }
+};
+
+// READ - Get single log by ID
+export const getLogById = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const query = 'SELECT * FROM logs WHERE id = $1';
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Log not found' });
+    }
+
+    res.json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error fetching log:', err);
+    res.status(500).json({ error: 'Failed to fetch log' });
+  }
+};
+
+// UPDATE - Modify existing log
+export const updateLog = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { level, message, source, user_id, metadata } = req.body;
+
+    // Build dynamic UPDATE query
+    const updates = [];
+    const params = [];
+    let paramCount = 1;
+
+    if (level) {
+      updates.push(`level = $${paramCount}`);
+      params.push(level);
+      paramCount++;
+    }
+
+    if (message) {
+      updates.push(`message = $${paramCount}`);
+      params.push(message);
+      paramCount++;
+    }
+
+    if (source !== undefined) {
+      updates.push(`source = $${paramCount}`);
+      params.push(source);
+      paramCount++;
+    }
+
+    if (user_id !== undefined) {
+      updates.push(`user_id = $${paramCount}`);
+      params.push(user_id);
+      paramCount++;
+    }
+
+    if (metadata !== undefined) {
+      updates.push(`metadata = $${paramCount}`);
+      params.push(JSON.stringify(metadata));
+      paramCount++;
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'No fields to update' });
+    }
+
+    const query = `
+      UPDATE logs
+      SET ${updates.join(', ')}
+      WHERE id = $${paramCount}
+      RETURNING *
+    `;
+    params.push(id);
+
+    const result = await pool.query(query, params);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Log not found' });
+    }
+
+    res.json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error updating log:', err);
+    res.status(500).json({ error: 'Failed to update log' });
+  }
+};
+
+// DELETE - Remove log
+export const deleteLog = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const query = 'DELETE FROM logs WHERE id = $1 RETURNING *';
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Log not found' });
+    }
+
+    res.json({
+      success: true,
+      message: 'Log deleted successfully',
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error deleting log:', err);
+    res.status(500).json({ error: 'Failed to delete log' });
+  }
+};
+
+// GET STATISTICS
+export const getLogStats = async (req, res) => {
+  try {
+    const statsQuery = `
+      SELECT
+        COUNT(*) as total_logs,
+        COUNT(*) FILTER (WHERE level = 'error') as error_count,
+        COUNT(*) FILTER (WHERE level = 'warn') as warn_count,
+        COUNT(*) FILTER (WHERE level = 'info') as info_count,
+        COUNT(*) FILTER (WHERE level = 'debug') as debug_count,
+        COUNT(DISTINCT source) as unique_sources,
+        COUNT(DISTINCT user_id) as unique_users,
+        MIN(timestamp) as oldest_log,
+        MAX(timestamp) as newest_log
+      FROM logs
+    `;
+
+    const result = await pool.query(statsQuery);
+
+    res.json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error fetching stats:', err);
+    res.status(500).json({ error: 'Failed to fetch statistics' });
+  }
+};
+```
+
+**Explanation:**
+- **Joi validation**: Ensures incoming data is valid before database insertion
+- **Parameterized queries**: Prevents SQL injection (`$1`, `$2` placeholders)
+- **Dynamic query building**: Builds WHERE clause based on provided filters
+- **Pagination**: Uses LIMIT/OFFSET for handling large result sets
+- **Error handling**: Try-catch blocks catch and log errors
+- **Statistics endpoint**: Aggregates data for dashboard displays
+
+---
+
+## 7. routes/diagnose.js
+```javascript
+import express from 'express';
+import { diagnoseLogs, analyzePattern } from '../controllers/diagnoseController.js';
+
+const router = express.Router();
+
+/**
+ * @swagger
+ * /api/diagnose:
+ *   post:
+ *     summary: Diagnose logs using AI
+ *     tags: [Diagnostics]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               log_ids:
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *               filters:
+ *                 type: object
+ *     responses:
+ *       200:
+ *         description: Diagnostic results
+ */
+router.post('/', diagnoseLogs);
+
+/**
+ * @swagger
+ * /api/diagnose/pattern:
+ *   post:
+ *     summary: Analyze error patterns
+ *     tags: [Diagnostics]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               time_range:
+ *                 type: string
+ *               level:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Pattern analysis results
+ */
+router.post('/pattern', analyzePattern);
+
+export default router;
+```
+
+---
+
+## 8. controllers/diagnoseController.js
+```javascript
+import pool from '../config/db.js';
+
+export const diagnoseLogs = async (req, res) => {
+  try {
+    const { log_ids, filters } = req.body;
+
+    let query = 'SELECT * FROM logs WHERE ';
+    const params = [];
+
+    if (log_ids && log_ids.length > 0) {
+      query += 'id = ANY($1)';
+      params.push(log_ids);
+    } else if (filters) {
+      // Build filter query
+      const conditions = [];
+      let paramCount = 1;
+
+      if (filters.level) {
+        conditions.push(`level = $${paramCount}`);
+        params.push(filters.level);
+        paramCount++;
+      }
+
+      if (filters.start_date) {
+        conditions.push(`timestamp >= $${paramCount}`);
+        params.push(filters.start_date);
+        paramCount++;
+      }
+
+      if (filters.end_date) {
+        conditions.push(`timestamp <= $${paramCount}`);
+        params.push(filters.end_date);
+        paramCount++;
+      }
+
+      query += conditions.join(' AND ');
+    } else {
+      return res.status(400).json({ error: 'Either log_ids or filters required' });
+    }
+
+    query += ' ORDER BY timestamp DESC LIMIT 100';
+
+    const result = await pool.query(query, params);
+
+    // Simple pattern analysis
+    const logs = result.rows;
+    const analysis = {
+      total_logs: logs.length,
+      severity_distribution: {},
+      common_sources: {},
+      time_distribution: {},
+      recommendations: []
+    };
+
+    // Analyze severity
+    logs.forEach(log => {
+      analysis.severity_distribution[log.level] = 
+        (analysis.severity_distribution[log.level] || 0) + 1;
+      
+      if (log.source) {
+        analysis.common_sources[log.source] = 
+          (analysis.common_sources[log.source] || 0) + 1;
+      }
+    });
+
+    // Generate recommendations
+    if (analysis.severity_distribution.error > 10) {
+      analysis.recommendations.push({
+        type: 'critical',
+        message: 'High error rate detected. Immediate investigation recommended.'
+      });
+    }
+
+    if (analysis.severity_distribution.warn > 50) {
+      analysis.recommendations.push({
+        type: 'warning',
+        message: 'Many warnings detected. Consider reviewing system health.'
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        logs: logs,
+        analysis: analysis
+      }
+    });
+  } catch (err) {
+    console.error('Error diagnosing logs:', err);
+    res.status(500).json({ error: 'Failed to diagnose logs' });
+  }
+};
+
+export const analyzePattern = async (req, res) => {
+  try {
+    const { time_range = '24h', level = 'error' } = req.body;
+
+    // Convert time_range to hours
+    const hours = parseInt(time_range) || 24;
+
+    const query = `
+      SELECT
+        date_trunc('hour', timestamp) as hour,
+        COUNT(*) as count,
+        array_agg(DISTINCT source) as sources
+      FROM logs
+      WHERE
+        level = $1 AND
+        timestamp >= NOW() - INTERVAL '${hours} hours'
+      GROUP BY hour
+      ORDER BY hour DESC
+    `;
+
+    const result = await pool.query(query, [level]);
+
+    // Detect spikes
+    const hourly_counts = result.rows.map(r => r.count);
+    const avg = hourly_counts.reduce((a, b) => a + b, 0) / hourly_counts.length;
+    const spikes = result.rows.filter(r => r.count > avg * 2);
+
+    res.json({
+      success: true,
+      data: {
+        time_range: `${hours}h`,
+        level: level,
+        hourly_data: result.rows,
+        average_per_hour: Math.round(avg),
+        spikes: spikes,
+        trend: hourly_counts[0] > hourly_counts[hourly_counts.length - 1] ? 'increasing' : 'decreasing'
+      }
+    });
+  } catch (err) {
+    console.error('Error analyzing pattern:', err);
+    res.status(500).json({ error: 'Failed to analyze pattern' });
+  }
+};
+```
+
+**Explanation:**
+- **diagnoseLogs**: Analyzes logs based on IDs or filters
+- Calculates severity distribution, common sources
+- Generates automated recommendations based on thresholds
+- **analyzePattern**: Groups logs by hour to detect spikes/trends
+- Uses `date_trunc` to aggregate by time periods
+- Compares current counts to average to detect anomalies
+
+---
+
+## 9. routes/admin.js
+```javascript
+import express from 'express';
+import {
+  getAllUsers,
+  createUser,
+  deleteUser,
+  getAuditLog
+} from '../controllers/adminController.js';
+
+const router = express.Router();
+
+/**
+ * @swagger
+ * /api/admin/users:
+ *   get:
+ *     summary: Get all admin users
+ *     tags: [Admin]
+ */
+router.get('/users', getAllUsers);
+
+/**
+ * @swagger
+ * /api/admin/users:
+ *   post:
+ *     summary: Create new admin user
+ *     tags: [Admin]
+ */
+router.post('/users', createUser);
+
+/**
+ * @swagger
+ * /api/admin/users/{id}:
+ *   delete:
+ *     summary: Delete admin user
+ *     tags: [Admin]
+ */
+router.delete('/users/:id', deleteUser);
+
+/**
+ * @swagger
+ * /api/admin/audit:
+ *   get:
+ *     summary: Get audit log
+ *     tags: [Admin]
+ */
+router.get('/audit', getAuditLog);
+
+export default router;
+```
+
+---
+
+## 10. controllers/adminController.js
+```javascript
+import pool from '../config/db.js';
+import crypto from 'crypto';
+
+// Simple password hashing (use bcrypt in production!)
+const hashPassword = (password) => {
+  return crypto.createHash('sha256').update(password).digest('hex');
+};
+
+export const getAllUsers = async (req, res) => {
+  try {
+    const query = 'SELECT id, username, email, role, created_at, last_login FROM admin_users';
+    const result = await pool.query(query);
+
+    res.json({
+      success: true,
+      data: result.rows
+    });
+  } catch (err) {
+    console.error('Error fetching users:', err);
+    res.status(500).json({ error: 'Failed to fetch users' });
+  }
+};
+
+export const createUser = async (req, res) => {
+  try {
+    const { username, password, email, role = 'viewer' } = req.body;
+
+    if (!username || !password || !email) {
+      return res.status(400).json({ error: 'Username, password, and email required' });
+    }
+
+    const password_hash = hashPassword(password);
+
+    const query = `
+      INSERT INTO admin_users (username, password_hash, email, role)
+      VALUES ($1, $2, $3, $4)
+      RETURNING id, username, email, role, created_at
+    `;
+
+    const result = await pool.query(query, [username, password_hash, email, role]);
+
+    res.status(201).json({
+      success: true,
+      data: result.rows[0]
+    });
+  } catch (err) {
+    if (err.code === '23505') { // Unique violation
+      return res.status(409).json({ error: 'Username or email already exists' });
+    }
+    console.error('Error creating user:', err);
+    res.status(500).json({ error: 'Failed to create user' });
+  }
+};
+
+export const deleteUser = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const query = 'DELETE FROM admin_users WHERE id = $1 RETURNING username';
+    const result = await pool.query(query, [id]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    res.json({
+      success: true,
+      message: `User ${result.rows[0].username} deleted successfully`
+    });
+  } catch (err) {
+    console.error('Error deleting user:', err);
+    res.status(500).json({ error: 'Failed to delete user' });
+  }
+};
+
+export const getAuditLog = async (req, res) => {
+  try {
+    const { limit = 100, offset = 0 } = req.query;
+
+    const query = `
+      SELECT
+        al.*,
+        au.username
+      FROM audit_log al
+      LEFT JOIN admin_users au ON al.admin_user_id = au.id
+      ORDER BY timestamp DESC
+      LIMIT $1 OFFSET $2
+    `;
+
+    const result = await pool.query(query, [limit, offset]);
+
+    res.json({
+      success: true,
+      data: result.rows
+    });
+  } catch (err) {
+    console.error('Error fetching audit log:', err);
+    res.status(500).json({ error: 'Failed to fetch audit log' });
+  }
+};
+```
+
+**Explanation:**
+- **getAllUsers**: Returns list of admin users (excludes password hashes)
+- **createUser**: Creates new admin with hashed password
+- **deleteUser**: Removes admin user by ID
+- **getAuditLog**: Retrieves audit trail with JOIN to get usernames
+- Note: Uses simple SHA-256 hashing (use bcrypt in production!)
+
+---
+
+## 11. tests/log.test.js (Testing Examples)
+```javascript
+import request from 'supertest';
+import app from '../server.js';
+
+describe('Log API Tests', () => {
+  let createdLogId;
+
+  test('POST /api/logs - Create log', async () => {
+    const response = await request(app)
+      .post('/api/logs')
+      .send({
+        level: 'error',
+        message: 'Test error message',
+        source: 'test-suite',
+        user_id: 'test-user-123',
+        metadata: { test: true }
+      });
+
+    expect(response.status).toBe(201);
+    expect(response.body.success).toBe(true);
+    expect(response.body.data).toHaveProperty('id');
+    
+    createdLogId = response.body.data.id;
+  });
+
+  test('GET /api/logs - Get all logs', async () => {
+    const response = await request(app).get('/api/logs');
+
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(Array.isArray(response.body.data)).toBe(true);
+  });
+
+  test('GET /api/logs/:id - Get specific log', async () => {
+    const response = await request(app).get(`/api/logs/${createdLogId}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.id).toBe(createdLogId);
+  });
+
+  test('GET /api/logs?level=error - Filter logs', async () => {
+    const response = await request(app)
+      .get('/api/logs')
+      .query({ level: 'error', limit: 10 });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.every(log => log.level === 'error')).toBe(true);
+  });
+
+  test('PUT /api/logs/:id - Update log', async () => {
+    const response = await request(app)
+      .put(`/api/logs/${createdLogId}`)
+      .send({
+        message: 'Updated error message'
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.message).toBe('Updated error message');
+  });
+
+  test('DELETE /api/logs/:id - Delete log', async () => {
+    const response = await request(app).delete(`/api/logs/${createdLogId}`);
+
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
+  });
+
+  test('GET /api/logs/stats - Get statistics', async () => {
+    const response = await request(app).get('/api/logs/stats');
+
+    expect(response.status).toBe(200);
+    expect(response.body.data).toHaveProperty('total_logs');
+    expect(response.body.data).toHaveProperty('error_count');
+  });
+});
+```
+
+---
+
+## 12. Fixed server.js (with bugs corrected)
+```javascript
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import logRoutes from "./routes/logRoutes.js";
+import diagnoseRoutes from "./routes/diagnose.js";
+import adminRoutes from './routes/admin.js';
+import cron from 'node-cron';
+import pool from './config/db.js';
+import swaggerJsdoc from 'swagger-jsdoc';
+import swaggerUi from 'swagger-ui-express';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const app = express();
+
+// Middleware
+app.use(cors());
+app.use(helmet());
+app.use(express.json());
+
+// Swagger configuration (BEFORE routes)
+const swaggerSpec = swaggerJsdoc({
+  swaggerDefinition: {
+    openapi: '3.0.0',
+    info: {
+      title: 'Log System API',
+      version: '1.0.0',
+      description: 'Advanced log management system with AI diagnostics'
+    },
+    servers: [
+      {
+        url: `http://localhost:${process.env.PORT || 3000}`,
+        description: 'Development server'
+      }
+    ]
+  },
+  apis: ['./routes/*.js', './controllers/*.js']
+});
+
+app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+
+// Routes
+app.get("/health", (req, res) => res.json({ status: "OK", timestamp: new Date() }));
+app.use("/api/logs", logRoutes);
+app.use("/api/diagnose", diagnoseRoutes);
+app.use('/api/admin', adminRoutes);
+
+// Scheduled log cleanup job - runs daily at 02:00
+cron.schedule('0 2 * * *', async () => {
+  try {
+    const retentionDays = parseInt(process.env.LOG_RETENTION_DAYS) || 30;
+    const query = `DELETE FROM logs WHERE timestamp < now() - ($1 || ' days')::interval`;
+    const { rowCount } = await pool.query(query, [retentionDays]);
+    console.log(`Log retention: deleted ${rowCount} rows older than ${retentionDays} days`);
+  } catch (err) {
+    console.error('Log retention error:', err);
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, () => {
+  console.log(`🚀 Server running on port ${PORT}`);
+  console.log(`📚 API Documentation: http://localhost:${PORT}/docs`);
+});
+
+export default app;
+```
+
+---
+
+## 📚 TESTING EXAMPLES
+
+### Using cURL
+
+#### 1. Create a Log Entry
+```bash
+curl -X POST http://localhost:3000/api/logs \
+  -H "Content-Type: application/json" \
+  -d '{
+    "level": "error",
+    "message": "Database connection failed",
+    "source": "auth-service",
+    "user_id": "user_12345",
+    "metadata": {
+      "error_code": "DB_CONN_TIMEOUT",
+      "retry_count": 3
+    }
+  }'
+```
+
+#### 2. Get All Logs with Filtering
+```bash
+# Get all error logs
+curl "http://localhost:3000/api/logs?level=error&limit=50"
+
+# Get logs from specific date range
+curl "http://localhost:3000/api/logs?start_date=2024-01-01&end_date=2024-12-31"
+
+# Search in messages
+curl "http://localhost:3000/api/logs?search=database"
+
+# Pagination
+curl "http://localhost:3000/api/logs?limit=20&offset=40"
+```
+
+#### 3. Get Specific Log by ID
+```bash
+curl http://localhost:3000/api/logs/42
+```
+
+#### 4. Update a Log
+```bash
+curl -X PUT http://localhost:3000/api/logs/42 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "message": "Database connection failed - RESOLVED",
+    "metadata": {
+      "resolved": true,
+      "resolved_by": "admin_user"
+    }
+  }'
+```
+
+#### 5. Delete a Log
+```bash
+curl -X DELETE http://localhost:3000/api/logs/42
+```
+
+#### 6. Get Log Statistics
+```bash
+curl http://localhost:3000/api/logs/stats
+```
+
+#### 7. Diagnose Logs
+```bash
+curl -X POST http://localhost:3000/api/diagnose \
+  -H "Content-Type: application/json" \
+  -d '{
+    "filters": {
+      "level": "error",
+      "start_date": "2024-12-01",
+      "end_date": "2024-12-07"
+    }
+  }'
+```
+
+#### 8. Analyze Error Patterns
+```bash
+curl -X POST http://localhost:3000/api/diagnose/pattern \
+  -H "Content-Type: application/json" \
+  -d '{
+    "time_range": "24h",
+    "level": "error"
+  }'
+```
+
+---
+
+### Using JavaScript/Fetch
+
+```javascript
+// 1. Create log
+async function createLog() {
+  const response = await fetch('http://localhost:3000/api/logs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      level: 'warn',
+      message: 'Memory usage high: 85%',
+      source: 'monitoring-service',
+      metadata: { memory_percent: 85, threshold: 80 }
+    })
+  });
+  const data = await response.json();
+  console.log('Created:', data);
+}
+
+// 2. Get filtered logs
+async function getErrorLogs() {
+  const response = await fetch('http://localhost:3000/api/logs?level=error&limit=100');
+  const data = await response.json();
+  console.log(`Found ${data.data.length} error logs`);
+  return data.data;
+}
+
+// 3. Get statistics
+async function getStats() {
+  const response = await fetch('http://localhost:3000/api/logs/stats');
+  const data = await response.json();
+  console.log('Stats:', data.data);
+}
+
+// 4. Real-time monitoring (poll every 5 seconds)
+setInterval(async () => {
+  const response = await fetch('http://localhost:3000/api/logs?level=error&limit=10');
+  const data = await response.json();
+  console.log(`Current errors: ${data.data.length}`);
+}, 5000);
+```
+
+---
+
+### Using Python
+
+```python
+import requests
+import json
+
+BASE_URL = "http://localhost:3000"
+
+# 1. Create log
+def create_log():
+    log_data = {
+        "level": "info",
+        "message": "User logged in successfully",
+        "source": "auth-service",
+        "user_id": "user_789",
+        "metadata": {"ip": "192.168.1.100", "browser": "Chrome"}
+    }
+    
+    response = requests.post(f"{BASE_URL}/api/logs", json=log_data)
+    print(f"Created: {response.json()}")
+    return response.json()
+
+# 2. Get logs with filters
+def get_error_logs():
+    params = {
+        "level": "error",
+        "limit": 50,
+        "source": "auth-service"
+    }
+    
+    response = requests.get(f"{BASE_URL}/api/logs", params=params)
+    data = response.json()
+    print(f"Found {len(data['data'])} logs")
+    return data['data']
+
+# 3. Diagnose recent errors
+def diagnose_errors():
+    payload = {
+        "filters": {
+            "level": "error",
+            "start_date": "2024-12-01T00:00:00Z"
+        }
+    }
+    
+    response = requests.post(f"{BASE_URL}/api/diagnose", json=payload)
+    analysis = response.json()
+    print(f"Analysis: {json.dumps(analysis, indent=2)}")
+    return analysis
+
+# 4. Batch create logs (for testing)
+def create_test_logs():
+    levels = ["info", "warn", "error", "debug"]
+    sources = ["api-server", "auth-service", "payment-service"]
+    
+    for i in range(100):
+        log = {
+            "level": levels[i % 4],
+            "message": f"Test log message {i}",
+            "source": sources[i % 3],
+            "user_id": f"user_{i}"
+        }
+        requests.post(f"{BASE_URL}/api/logs", json=log)
+    
+    print("Created 100 test logs")
+
+if __name__ == "__main__":
+    create_log()
+    get_error_logs()
+    diagnose_errors()
+```
+
+---
+
+## 🚀 Setup Instructions
+
+### 1. Install Dependencies
+```bash
+npm install
+```
+
+### 2. Setup PostgreSQL Database
+```bash
+# Create database
+createdb log_system
+
+# Run schema
+psql log_system < database/schema.sql
+```
+
+### 3. Configure Environment
+Create `.env` file with your settings (see section 2 above)
+
+### 4. Start Server
+```bash
+# Development (with auto-restart)
+npm run dev
+
+# Production
+npm start
+```
+
+### 5. Run Tests
+```bash
+npm test
+```
+
+### 6. View API Documentation
+Open browser: `http://localhost:3000/docs`
+
+---
+
+## 📊 Expected Response Formats
+
+### Success Response (GET /api/logs)
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": 1,
+      "timestamp": "2024-12-06T10:30:00Z",
+      "level": "error",
+      "message": "Database connection failed",
+      "source": "auth-service",
+      "user_id": "user_123",
+      "metadata": {"error_code": "DB_TIMEOUT"},
+      "created_at": "2024-12-06T10:30:00Z",
+      "updated_at": "2024-12-06T10:30:00Z"
+    }
+  ],
+  "pagination": {
+    "total": 1523,
+    "limit": 100,
+    "offset": 0
+  }
+}
+```
+
+### Statistics Response (GET /api/logs/stats)
+```json
+{
+  "success": true,
+  "data": {
+    "total_logs": 15234,
+    "error_count": 523,
+    "warn_count": 1203,
+    "info_count": 12508,
+    "debug_count": 1000,
+    "unique_sources": 12,
+    "unique_users": 348,
+    "oldest_log": "2024-11-01T00:00:00Z",
+    "newest_log": "2024-12-06T15:30:00Z"
+  }
+}
+```
+
+### Error Response
+```json
+{
+  "error": "Failed to fetch logs",
+  "details": "Database connection timeout"
+}
