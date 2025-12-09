@@ -1,4 +1,3 @@
-// controllers/logController.js
 import pool from '../config/db.js';
 import Joi from 'joi';
 import { ErrorExtractor } from '../utils/errorExtractor.js';
@@ -26,20 +25,24 @@ export const createLog = async (req, res) => {
       return res.status(400).json({ error: error.details[0].message });
     }
 
-    const { level, message, source, user_id, metadata } = value;
+    const { level, message, stack, source, environment_id, user_id, metadata , tags, request } = value;
 
     const query = `
-      INSERT INTO logs (level, message, source, user_id, metadata)
-      VALUES ($1, $2, $3, $4, $5)
+      INSERT INTO logs (level, message, stack ,  source, environment_id  user_id, metadata, tags, request)
+      VALUES ($1, $2, $3, $4, $5, $6 ,$7, $8 , $9)
       RETURNING *
     `;
 
     const result = await pool.query(query, [
       level,
       message,
+      stack,
       source || null,
+      environment_id,
       user_id || null,
-      metadata ? JSON.stringify(metadata) : null
+      metadata ? JSON.stringify(metadata) : null,
+      tags || null,
+      request ? JSON.stringify(request) : null
     ]);
 
     res.status(201).json({

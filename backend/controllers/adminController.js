@@ -5,7 +5,6 @@ import crypto from 'crypto';
 const hashPassword = (password) => {
   return crypto.createHash('sha256').update(password).digest('hex');
 };
-
 export const getAllUsers = async (req, res) => {
   try {
     const query = 'SELECT id, username, email, role, created_at, last_login FROM admin_users';
@@ -78,6 +77,7 @@ export const getAuditLog = async (req, res) => {
     const { limit = 100, offset = 0 } = req.query;
 
     const query = `
+    P
       SELECT
         al.*,
         au.username
