@@ -1,6 +1,4 @@
--- ============================================================================
 -- COMPLETE DATABASE SCHEMA FOR ERROR TRACKING SYSTEM
--- ============================================================================
 
 -- Drop existing tables (be careful in production!)
 DROP TABLE IF EXISTS audit_log CASCADE;
@@ -9,9 +7,8 @@ DROP TABLE IF EXISTS sessions CASCADE;
 DROP TABLE IF EXISTS logs CASCADE;
 DROP TABLE IF EXISTS users CASCADE;
 
--- ============================================================================
--- USERS TABLE (for authentication and multi-tenancy)
--- ============================================================================
+--  USERS TABLE (for authentication and multi-tenancy)
+
 CREATE TABLE users (
   id SERIAL PRIMARY KEY,
   email VARCHAR(255) UNIQUE NOT NULL,
@@ -31,9 +28,9 @@ CREATE TABLE users (
 CREATE INDEX idx_users_api_key ON users(api_key);
 CREATE INDEX idx_users_email ON users(email);
 
--- ============================================================================
+
 -- SESSIONS TABLE (for JWT/token authentication)
--- ============================================================================
+
 CREATE TABLE sessions (
   id SERIAL PRIMARY KEY,
   user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
@@ -46,9 +43,9 @@ CREATE INDEX idx_sessions_token ON sessions(token);
 CREATE INDEX idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX idx_sessions_expires ON sessions(expires_at);
 
--- ============================================================================
+
 -- LOGS TABLE (main error tracking data)
--- ============================================================================
+
 CREATE TABLE logs (
   id SERIAL PRIMARY KEY,
   timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

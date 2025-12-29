@@ -460,7 +460,7 @@ export const getLogs = async (req, res) => {
     const result = await pool.query(query, params);
 
     // Get total count for pagination
-    const countQuery = 'SELECT COUNT(*) FROM logs WHERE 1=1' + 
+    const countQuery = 'SELECT COUNT(*) FROM logs WHERE 1=1' +
       query.substring(query.indexOf('WHERE') + 5, query.indexOf('ORDER BY'));
     const countResult = await pool.query(countQuery, params.slice(0, -2));
 
@@ -751,11 +751,11 @@ export const diagnoseLogs = async (req, res) => {
 
     // Analyze severity
     logs.forEach(log => {
-      analysis.severity_distribution[log.level] = 
+      analysis.severity_distribution[log.level] =
         (analysis.severity_distribution[log.level] || 0) + 1;
-      
+
       if (log.source) {
-        analysis.common_sources[log.source] = 
+        analysis.common_sources[log.source] =
           (analysis.common_sources[log.source] || 0) + 1;
       }
     });
@@ -1031,7 +1031,7 @@ describe('Log API Tests', () => {
     expect(response.status).toBe(201);
     expect(response.body.success).toBe(true);
     expect(response.body.data).toHaveProperty('id');
-    
+
     createdLogId = response.body.data.id;
   });
 
@@ -1506,7 +1506,7 @@ export const getLogs = async (req, res) => {
     const result = await pool.query(query, params);
 
     // Get total count for pagination
-    const countQuery = 'SELECT COUNT(*) FROM logs WHERE 1=1' + 
+    const countQuery = 'SELECT COUNT(*) FROM logs WHERE 1=1' +
       query.substring(query.indexOf('WHERE') + 5, query.indexOf('ORDER BY'));
     const countResult = await pool.query(countQuery, params.slice(0, -2));
 
@@ -1797,11 +1797,11 @@ export const diagnoseLogs = async (req, res) => {
 
     // Analyze severity
     logs.forEach(log => {
-      analysis.severity_distribution[log.level] = 
+      analysis.severity_distribution[log.level] =
         (analysis.severity_distribution[log.level] || 0) + 1;
-      
+
       if (log.source) {
-        analysis.common_sources[log.source] = 
+        analysis.common_sources[log.source] =
           (analysis.common_sources[log.source] || 0) + 1;
       }
     });
@@ -2077,7 +2077,7 @@ describe('Log API Tests', () => {
     expect(response.status).toBe(201);
     expect(response.body.success).toBe(true);
     expect(response.body.data).toHaveProperty('id');
-    
+
     createdLogId = response.body.data.id;
   });
 
@@ -2358,7 +2358,7 @@ def create_log():
         "user_id": "user_789",
         "metadata": {"ip": "192.168.1.100", "browser": "Chrome"}
     }
-    
+
     response = requests.post(f"{BASE_URL}/api/logs", json=log_data)
     print(f"Created: {response.json()}")
     return response.json()
@@ -2370,7 +2370,7 @@ def get_error_logs():
         "limit": 50,
         "source": "auth-service"
     }
-    
+
     response = requests.get(f"{BASE_URL}/api/logs", params=params)
     data = response.json()
     print(f"Found {len(data['data'])} logs")
@@ -2384,7 +2384,7 @@ def diagnose_errors():
             "start_date": "2024-12-01T00:00:00Z"
         }
     }
-    
+
     response = requests.post(f"{BASE_URL}/api/diagnose", json=payload)
     analysis = response.json()
     print(f"Analysis: {json.dumps(analysis, indent=2)}")
@@ -2394,7 +2394,7 @@ def diagnose_errors():
 def create_test_logs():
     levels = ["info", "warn", "error", "debug"]
     sources = ["api-server", "auth-service", "payment-service"]
-    
+
     for i in range(100):
         log = {
             "level": levels[i % 4],
@@ -2403,7 +2403,7 @@ def create_test_logs():
             "user_id": f"user_{i}"
         }
         requests.post(f"{BASE_URL}/api/logs", json=log)
-    
+
     print("Created 100 test logs")
 
 if __name__ == "__main__":
@@ -2503,3 +2503,100 @@ Open browser: `http://localhost:3000/docs`
   "error": "Failed to fetch logs",
   "details": "Database connection timeout"
 }
+
+const bcrypt = require("bcrypt");
+bcrypt.hash("user123", 10).then(console.log);
+
+
+
+UPDATE users
+SET password_hash = '$2b$10$DqI3BYkW2i//0RL0YNhK3uYnVS2hTSQy1AVfEVfuSuiJKkr3c.5ty'
+WHERE email = 'user@example.com';
+{"success":true,"data":{"token":"48fcddbdc53642e64266ca84bc03474797daf2ec4ba897f7ca64509711342de76dd4d3bf9ab5d0685fd2256afc48a7874399aad52c67da6da462242256e79462","user":{"id":1,"email":"admin@example.com","full_name":"Admin User","role":"admin","company":"System","api_
+
+
+user
+"success":true,"data":{"token":"0bba1e9a73ad1c0fd22169da733c5f9355b67c995d24a85580d807d06aa30d7b4d4d4a66f21b1038675bfad0d3f51db0ec61b6ac107873412c6702712f27a6da","user":{"id":2,"email":"user@example.com","full_name":"Regular User","role":"user","company":"Demo Company","api_key":"sk_user_331edcffcea033cd150bbf6e2c403a3a"}}}
+
+
+# Replace YOUR_TOKEN with the token from Step 2
+TOKEN="0bba1e9a73ad1c0fd22169da733c5f9355b67c995d24a85580d807d06aa30d7b4d4d4a66f21b1038675bfad0d3f51db0ec61b6ac107873412c6702712f27a6da"
+
+curl -X POST http://localhost:3000/api/logs \
+  -H "Authorization: Bearer 0bba1e9a73ad1c0fd22169da733c5f9355b67c995d24a85580d807d06aa30d7b4d4d4a66f21b1038675bfad0d3f51db0ec61b6ac107873412c6702712f27a6da" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "level": "error",
+    "message": "Payment processing failed",
+    "source": "demo-checkout-service",
+    "user_id": "customer_123",
+    "metadata": {
+      "amount": 99.99,
+      "currency": "USD",
+      "payment_method": "credit_card"
+    },
+    "tags": ["payment", "critical"]
+  }'
+
+
+
+curl -X POST http://localhost:3000/api/logs \
+  -H "Authorization: Bearer 0bba1e9a73ad1c0fd22169da733c5f9355b67c995d24a85580d807d06aa30d7b4d4d4a66f21b1038675bfad0d3f51db0ec61b6ac107873412c6702712f27a6da" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "level": "error",
+    "message": "Payment processing failed",
+    "source": "demo-checkout-service",
+    "user_id": "customer_123",
+    "metadata": {
+      "amount": 99.99,
+      "currency": "USD",
+      "payment_method": "credit_card"
+    },
+    "tags": ["payment", "critical"]
+  }'
+
+TOKEN="0bba1e9a73ad1c0fd22169da733c5f9355b67c995d24a85580d807d06aa30d7b4d4d4a66f21b1038675bfad0d3f51db0ec61b6ac107873412c6702712f27a6da"
+# Warning log
+curl -X POST http://localhost:3000/api/logs \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "level": "warn",
+    "message": "API response time exceeded 2 seconds",
+    "source": "demo-api-gateway",
+    "metadata": {
+      "response_time_ms": 2150,
+      "endpoint": "/api/products"
+    }
+  }'
+
+# Info log
+curl -X POST http://localhost:3000/api/logs \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "level": "info",
+    "message": "User successfully logged in",
+    "source": "demo-auth-service",
+    "user_id": "user_456",
+    "metadata": {
+      "login_method": "google",
+      "ip_address": "192.168.1.100"
+    }
+  }'
+
+# Another error
+curl -X POST http://localhost:3000/api/logs \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "level": "error",
+    "message": "Database connection timeout",
+    "source": "demo-user-service",
+    "metadata": {
+      "database": "users_db",
+      "timeout_ms": 5000
+    },
+    "tags": ["database", "infrastructure"]
+  }'

@@ -1,15 +1,15 @@
 import path from 'path';
 import fs from 'fs/promises';
 
-/**
- * Extracts detailed information from an Error object
- * Parses stack traces to get file, line, column, and code context
- */
+
+//   Extracts detailed information from an Error object
+//   Parses stack traces to get file, line, column, and code context
+
 export class ErrorExtractor {
 
-  /**
-   * Extract all details from an error
-   */
+
+    // Extract all details from an error
+
   static async extract(error, options = {}) {
     const {
       includeCodeSnippet = true,
@@ -56,9 +56,9 @@ export class ErrorExtractor {
     return errorInfo;
   }
 
-  /**
-   * Parse stack trace into structured frames
-   */
+
+    // Parse stack trace into structured frames
+
   static parseStackTrace(stack) {
     if (!stack) return [];
 
@@ -85,9 +85,9 @@ export class ErrorExtractor {
     return frames;
   }
 
-  /**
-   * Get code snippet around error line
-   */
+
+    // Get code snippet around error line
+
   static async getCodeSnippet(filePath, errorLine, contextLines = 5, projectRoot = process.cwd()) {
     try {
       // Make path relative to project root

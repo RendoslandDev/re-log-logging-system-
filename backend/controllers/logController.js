@@ -14,10 +14,46 @@ const logSchema = Joi.object({
   user_id: Joi.string().max(100).optional(),
   metadata: Joi.object().optional(),
   tags: Joi.array().items(Joi.string()).optional(),
-  request: Joi.object().optional()  // HTTP request context
+//   request: Joi.object().optional()
 });
 
 // CREATE - Add new log
+// export const createLog = async (req, res) => {
+//   try {
+//     const { error, value } = logSchema.validate(req.body);
+//     if (error) {
+//       return res.status(400).json({ error: error.details[0].message });
+//     }
+
+//     const { level, message, stack, source, environment, user_id, metadata , tags, request } = value;
+
+//     const query = `
+//       INSERT INTO logs (level, message, stack ,  source, environment , user_id, metadata, tags)
+//       VALUES ($1, $2, $3, $4, $5, $6 ,$7, $8 , $9)
+//       RETURNING *
+//     `;
+
+//     const result = await pool.query(query, [
+//       level,
+//       message,
+//       stack,
+//       source ,
+//       environment,
+//       user_id || null,
+//       metadata ? JSON.stringify(metadata) : null,
+//       tags || null,
+//     //   request ? JSON.stringify(request) : null
+//     ]);
+
+//     res.status(201).json({
+//       success: true,
+//       data: result.rows[0]
+//     });
+//   } catch (err) {
+//     console.error('Error creating log:', err);
+//     res.status(500).json({ error: 'Failed to create log' });
+//   }
+// };
 export const createLog = async (req, res) => {
   try {
     const { error, value } = logSchema.validate(req.body);
@@ -25,24 +61,43 @@ export const createLog = async (req, res) => {
       return res.status(400).json({ error: error.details[0].message });
     }
 
-    const { level, message, stack, source, environment_id, user_id, metadata , tags, request } = value;
+    const {
+      level,
+      message,
+      stack,        
+      source,
+      environment,
+      user_id,
+      metadata,
+      tags
+    } = value;
 
     const query = `
-      INSERT INTO logs (level, message, stack ,  source, environment_id  user_id, metadata, tags, request)
-      VALUES ($1, $2, $3, $4, $5, $6 ,$7, $8 , $9)
+      INSERT INTO logs (
+        level,
+        message,
+        stack_trace,
+        source,
+        environment,
+        user_id,
+        metadata,
+        tags,
+        owner_id
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       RETURNING *
     `;
 
     const result = await pool.query(query, [
       level,
       message,
-      stack,
+      stack || null,   // Map "stack" input to "stack_trace" column
       source || null,
-      environment_id,
+      environment || 'development',
       user_id || null,
       metadata ? JSON.stringify(metadata) : null,
       tags || null,
-      request ? JSON.stringify(request) : null
+      req.user?.id || null
     ]);
 
     res.status(201).json({
@@ -55,9 +110,9 @@ export const createLog = async (req, res) => {
   }
 };
 
-/**
- * Create enhanced log with full error extraction
- */
+
+//   Create enhanced log with full error extraction
+
 export const createEnhancedLog = async (req, res) => {
   try {
     const { error: validationError, value } = logSchema.validate(req.body);
@@ -75,7 +130,7 @@ export const createEnhancedLog = async (req, res) => {
       user_id,
       metadata,
       tags,
-      request: requestContext
+    //   request: requestContext
     } = value;
 
     // Extract error details if error object provided
@@ -147,7 +202,7 @@ export const createEnhancedLog = async (req, res) => {
       requestContext?.user_agent || req.get('user-agent') || null,
       requestContext?.http_method || req.method || null,
       requestContext?.http_url || req.originalUrl || null,
-      requestContext?.http_status || null,
+    //   requestC      ontext?.http_status || null,
       requestContext?.request_id || null,
       metadata ? JSON.stringify(metadata) : null,
       tags || null,
@@ -165,9 +220,9 @@ export const createEnhancedLog = async (req, res) => {
   }
 };
 
-/**
- * Get code snippet for a specific log
- */
+
+//  Get code snippet for a specific log
+
 export const getCodeSnippet = async (req, res) => {
   try {
     const { id } = req.params;
@@ -202,9 +257,9 @@ export const getCodeSnippet = async (req, res) => {
   }
 };
 
-/**
- * Regenerate AI analysis for a log
- */
+
+//  Regenerate AI analysis for a log
+
 export const regenerateAIAnalysis = async (req, res) => {
   try {
     const { id } = req.params;

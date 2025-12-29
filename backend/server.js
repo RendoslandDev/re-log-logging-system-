@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 
 import logRoutes from "./routes/logRoutes.js";
+import authRoutes from "./routes/auth.js"
 import diagnoseRoutes from "./routes/diagnose.js";
 import adminRoutes from "./routes/admin.js";
 import cron from "node-cron";
@@ -19,7 +20,7 @@ app.use(express.json());
 const swaggerSpec = swaggerJsdoc({
   swaggerDefinition: {
     openapi: "3.0.0",
-    info: { title: "Log System API", version: "1.0.0" },
+    info: { title: "Re-log System API", version: "1.0.0" },
   },
   apis: ["./routes/*.js", "./controllers/*.js"], // update patterns if needed
 });
@@ -29,6 +30,8 @@ app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.get("/health", (req, res) =>
   res.json({ status: "OK", timestamp: new Date() })
 );
+
+app.use("/api/auth", authRoutes)
 app.use("/api/logs", logRoutes);
 app.use("/api/diagnose", diagnoseRoutes);
 app.use("/api/admin", adminRoutes);

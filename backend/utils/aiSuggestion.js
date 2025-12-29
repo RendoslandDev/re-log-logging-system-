@@ -1,12 +1,12 @@
 
-/**
- * Generate AI-powered suggestions and fixes for errors
- */
+
+//   Generate AI-powered suggestions and fixes for errors
+
 export class AISuggestionGenerator {
 
-  /**
-   * Generate comprehensive AI analysis and suggestions
-   */
+
+    // Generate comprehensive AI analysis and suggestions
+
   static async generateSuggestions(errorData, apiKey) {
     try {
       const prompt = this.buildPrompt(errorData);
@@ -50,9 +50,9 @@ export class AISuggestionGenerator {
     }
   }
 
-  /**
-   * Build detailed prompt for AI
-   */
+
+    // Build detailed prompt for AI
+
   static buildPrompt(errorData) {
     const {
       message,
@@ -110,9 +110,9 @@ Provide analysis in this JSON format:
 Be specific and actionable. Focus on the exact code that needs to change.`;
   }
 
-  /**
-   * Generate rule-based suggestions when AI is unavailable
-   */
+
+    // Generate rule-based suggestions when AI is unavailable
+
   static generateFallbackSuggestions(errorData) {
     const { error_type, message } = errorData;
 
@@ -167,9 +167,9 @@ Be specific and actionable. Focus on the exact code that needs to change.`;
     };
   }
 
-  /**
-   * Categorize error type
-   */
+
+    // Categorize error type
+
   static categorizeError(type, message) {
     const categories = {
       'database': /database|sql|query|connection pool/i,

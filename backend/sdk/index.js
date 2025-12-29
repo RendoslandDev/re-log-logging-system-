@@ -61,7 +61,6 @@
 // }
 
 
-// ----------------------------------------------------------------------
 
 import fetch from 'node-fetch';
 import os from 'os';
@@ -155,7 +154,7 @@ export class ErrorTracker {
     return this.captureError(error, { ...context, level: 'fatal' });
   }
 
-//    Express.js middleware
+//   middleware for expressjs , capturing error with request context
 
   middleware() {
     return (err, req, res, next) => {
@@ -315,7 +314,7 @@ export class ErrorTracker {
         return await fn(...args);
       } catch (error) {
         await this.captureError(error, context);
-        throw error;
+        throw error;  
       }
     };
   }

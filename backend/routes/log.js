@@ -1,9 +1,8 @@
-// src/routes/logs.js
 import express from 'express';
 import fs from 'fs/promises';
 import path from 'path';
 import { parseStack } from '../services/extractor.js';
-import { saveLog } from '../services/storage/postgres.js'; // or postgres.js
+import { saveLog } from '../services/storage/postgres.js';
 import { generateSuggestion } from '../services/ai.js';
 
 const router = express.Router();
@@ -58,7 +57,7 @@ router.get('/code-snippet', async (req, res) => {
 
     // optional: check file exists & not binary
     const content = await fs.readFile(abs, 'utf8');
-    const lines = content.split('\n').map(l => l.replace(/\t/g, '    '));
+    const lines = content.split('\n').map(l => l.replace(/\t/g, '    '));REPO_ROOT
     const ln = Math.max(1, Number(line));
     const ctx = Math.min(50, Math.max(0, Number(context)));
     const start = Math.max(0, ln - 1 - ctx);

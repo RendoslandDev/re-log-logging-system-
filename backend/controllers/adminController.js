@@ -20,6 +20,7 @@ export const getAllUsers = async (req, res) => {
   }
 };
 
+//list of admin users (excludes password hashes)
 export const createUser = async (req, res) => {
   try {
     const { username, password, email, role = 'viewer' } = req.body;
@@ -51,6 +52,8 @@ export const createUser = async (req, res) => {
   }
 };
 
+
+//removes admins user by id
 export const deleteUser = async (req, res) => {
   try {
     const { id } = req.params;

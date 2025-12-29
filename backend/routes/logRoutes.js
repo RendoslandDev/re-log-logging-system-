@@ -261,10 +261,10 @@ router.post('/enhanced', createEnhancedLog);
 export default router;
 
 
-// **Explanation:**
+// Explanation
 // - Defines all routes for log operations (CRUD - Create, Read, Update, Delete)
 // - Swagger comments generate API documentation automatically
 // - Each route delegates to a controller function
 // - Query parameters enable filtering (by level, source, date range, pagination)
 
-// ---
+
